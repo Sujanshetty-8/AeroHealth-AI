@@ -222,28 +222,7 @@ For phone-based interactions:
 - Improved privacy, security, and access-control mechanisms.
 - Exploration of secure data sharing between healthcare institutions.
 
----
 
-## Project Information
-
-**Project Name:** AeroHealth AI
-
-**Project ID:** CEC/AIML/2025-2026/P-43
-
-**Department:** Artificial Intelligence and Machine Learning
-
-**Institution:** Canara Engineering College
-
-### Team Members
-
-- Sujan Kumar Shetty
-- Prateek Prakash Kini
-- Shawn Dsouza
-
-### Project Guide
-
-Dr. Dhananjaya G. M.  
-Associate Professor, Department of AIML
 
 ---
 
