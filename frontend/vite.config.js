@@ -11,6 +11,7 @@ export default defineConfig({
     proxy: {
       '/chat': 'http://localhost:8000',
       '/transcribe': 'http://localhost:8000',
+      '/tts': 'http://localhost:8000',
       '/request-callback': 'http://localhost:8000',
     },
   },

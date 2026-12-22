@@ -2,6 +2,8 @@ import {
   useState,
   useRef,
   useEffect,
+  useCallback,
+  useEffectEvent,
 } from 'react';
 
 import {
@@ -78,9 +80,24 @@ function VoiceChat({
   const speechRef =
     useRef(null);
 
-  const greetingPlayedRef =
-    useRef(false);
+  const playbackRef = useRef(null);
+  const greetingTimerRef = useRef(null);
 
+  const stopSpeech = useCallback(() => {
+    clearTimeout(greetingTimerRef.current);
+    playbackRef.current?.abort();
+    playbackRef.current = null;
+    speechRef.current = null;
+    window.speechSynthesis?.cancel();
+    setIsSpeaking(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      recognitionRef.current = null;
+      stopSpeech();
+    };
+  }, [stopSpeech]);
 
   // =====================================================
   // CONVERSATION SCROLL REF
@@ -152,8 +169,6 @@ function VoiceChat({
 
     return () => {
 
-      window.speechSynthesis.cancel();
-
       window.speechSynthesis.onvoiceschanged =
         null;
 
@@ -166,41 +181,65 @@ function VoiceChat({
   // SPEAK AI RESPONSE
   // =====================================================
 
-  const speakResponse = (text) => {
+  const speakResponse = async (text) => {
+    if (!text) return;
+    stopSpeech();
 
-    if (!text) {
+    // The conversation can stay in Kannada after switching chat modes.
+    const isKannada = selectedLanguage === 'kn' || /[\u0C80-\u0CFF]/u.test(text);
+    const controller = new AbortController();
+    const { signal } = controller;
+    playbackRef.current = controller;
+
+    const playbackFailed = () => {
+      if (signal.aborted) return;
+      stopSpeech();
+      setError('Could not play the audio. The reply is available in the chat.');
+    };
+
+    if (isKannada) {
+      setIsSpeaking(true);
+      const timeout = setTimeout(playbackFailed, 15000);
+      try {
+        const response = await fetch('/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text }),
+          signal,
+        });
+        if (!response.ok || !response.headers.get('Content-Type')?.startsWith('audio/')) {
+          throw new Error('Kannada synthesis failed');
+        }
+
+        const blob = await response.blob();
+        if (signal.aborted) return;
+
+        const audio = new Audio();
+        const url = URL.createObjectURL(blob);
+        signal.addEventListener('abort', () => {
+          audio.onended = audio.onerror = null;
+          audio.pause();
+          URL.revokeObjectURL(url);
+        }, { once: true });
+        audio.onended = stopSpeech;
+        audio.onerror = playbackFailed;
+        audio.src = url;
+        await audio.play().catch(playbackFailed);
+        return;
+      } catch {
+        if (signal.aborted) return;
+        // Use a real Kannada browser voice if the server is unavailable.
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    if (!window.speechSynthesis) {
+      playbackFailed();
       return;
     }
 
-
-    if (
-      typeof window === 'undefined' ||
-      !window.speechSynthesis
-    ) {
-
-      console.error(
-        '❌ Speech synthesis is not supported.'
-      );
-
-      return;
-
-    }
-
-
-    // Stop any previous speech
-
-    window.speechSynthesis.cancel();
-
-
-    // =================================================
-    // DETERMINE LANGUAGE
-    // =================================================
-
-    const speechLanguage =
-      selectedLanguage === 'en'
-        ? 'en-IN'
-        : 'kn-IN';
-
+    const speechLanguage = isKannada ? 'kn-IN' : 'en-IN';
 
     console.log(
       '🔊 TTS language:',
@@ -226,12 +265,10 @@ function VoiceChat({
     // FIND SUITABLE VOICE
     // =================================================
 
-    let matchingVoice = null;
+    let matchingVoice;
 
 
-    if (
-      selectedLanguage === 'kn'
-    ) {
+    if (isKannada) {
 
       // First try exact Kannada voice
 
@@ -255,6 +292,11 @@ function VoiceChat({
                 .startsWith('kn')
           );
 
+      }
+
+      if (!matchingVoice) {
+        playbackFailed();
+        return;
       }
 
     } else {
@@ -341,6 +383,7 @@ function VoiceChat({
     // =================================================
 
     utterance.onstart = () => {
+      if (signal.aborted) return;
 
       console.log(
         '🔊 AeroHealth AI started speaking'
@@ -359,6 +402,7 @@ function VoiceChat({
     // =================================================
 
     utterance.onend = () => {
+      if (signal.aborted) return;
 
       console.log(
         '🔊 AeroHealth AI finished speaking'
@@ -381,6 +425,8 @@ function VoiceChat({
     // =================================================
 
     utterance.onerror = (event) => {
+      if (signal.aborted) return;
+      if (isKannada) playbackFailed();
 
       console.error(
         '❌ TTS error:',
@@ -415,64 +461,25 @@ function VoiceChat({
 
 
   // =====================================================
-  // PLAY INITIAL GREETING WHEN VOICE CHAT OPENS
+  // GREET ON OPEN AND WHEN THE VOICE LANGUAGE CHANGES
   // =====================================================
 
+  const playGreeting = useEffectEvent(() => {
+    if (selectedLanguage === 'kn') {
+      speakResponse('ನಮಸ್ಕಾರ! ನಾನು ಏರೋಹೆಲ್ತ್ ಏ ಐ ರಿಸೆಪ್ಷನಿಸ್ಟ್. ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಬಹುದು?');
+      return;
+    }
+
+    const greeting = messages?.find(
+      message => message.id === 1 && message.sender === 'assistant'
+    );
+    if (greeting?.text && window.speechSynthesis) speakResponse(greeting.text);
+  });
+
   useEffect(() => {
-console.log('🟢 Greeting effect started');
-
-  if (greetingPlayedRef.current) {
-    console.log('🟡 Greeting already played');
-    return;
-  }
-
-  if (
-    typeof window === 'undefined' ||
-    !window.speechSynthesis
-  ) {
-    console.log('🔴 Speech synthesis not available');
-    return;
-  }
-
-  const greeting =
-    messages?.find(
-      (message) =>
-        message.id === 1 &&
-        message.sender === 'assistant'
-    );
-
-  console.log('🟢 Greeting found:', greeting);
-
-  if (!greeting?.text) {
-    console.log('🔴 Greeting text not found');
-    return;
-  }
-
-  console.log(
-    '🟢 Scheduling greeting speech:',
-    greeting.text
-  );
-
-  const timer = setTimeout(() => {
-
-    // Mark as played only when we actually start it
-    greetingPlayedRef.current = true;
-
-    console.log(
-      '🟢 Calling speakResponse now'
-    );
-
-    speakResponse(
-      greeting.text
-    );
-
-  }, 500);
-
-  return () => {
-    clearTimeout(timer);
-  };
-
-}, []);
+    greetingTimerRef.current = setTimeout(() => playGreeting(), 500);
+    return () => clearTimeout(greetingTimerRef.current);
+  }, [selectedLanguage]);
 
 
   // =====================================================
@@ -493,19 +500,7 @@ console.log('🟢 Greeting effect started');
     }
 
 
-    // Stop current speech if any
-
-    if (
-      window.speechSynthesis
-    ) {
-
-      window.speechSynthesis.cancel();
-
-    }
-
-
-    setIsSpeaking(false);
-
+    stopSpeech();
 
     setSelectedLanguage(
       newLanguage
@@ -565,19 +560,7 @@ console.log('🟢 Greeting effect started');
 
   const handleStart = () => {
 
-    // Stop previous AI speech
-
-    if (
-      window.speechSynthesis
-    ) {
-
-      window.speechSynthesis.cancel();
-
-    }
-
-
-    setIsSpeaking(false);
-
+    stopSpeech();
 
     setError('');
     setTranscript('');
@@ -1015,7 +998,7 @@ console.log('🟢 Greeting effect started');
         );
 
 
-      if (reply) {
+      if (reply && recognitionRef.current === recognition) {
 
         speakResponse(
           reply
@@ -1125,21 +1108,7 @@ console.log('🟢 Greeting effect started');
 
   const handleBack = () => {
 
-    // Stop AI speech
-
-    if (
-      window.speechSynthesis
-    ) {
-
-      window.speechSynthesis.cancel();
-
-    }
-
-
-    setIsSpeaking(
-      false
-    );
-
+    stopSpeech();
 
     if (isRecording) {
 
