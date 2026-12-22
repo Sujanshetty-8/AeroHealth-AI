@@ -9,4 +9,5 @@ uvicorn
 pydantic
 supabase
 faster-whisper
+piper-tts==1.9.2
 python-multipart

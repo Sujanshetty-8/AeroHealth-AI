@@ -11,6 +11,7 @@ import httpx
 from fastapi import (
     FastAPI,
     HTTPException,
+    Response,
     UploadFile,
     File,
     Header
@@ -18,7 +19,7 @@ from fastapi import (
 
 from fastapi.middleware.cors import CORSMiddleware
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from tools.supabase_client import supabase
 
@@ -27,6 +28,7 @@ from faster_whisper import WhisperModel
 from graph.conversation_manager import ConversationManager
 
 from services.slot_generator import SlotGenerator
+from tools.speech import kannada_wav
 
 
 app = FastAPI(
@@ -554,6 +556,24 @@ async def clear_session(
     return {
         "status": "cleared"
     }
+
+
+# =========================================================
+# KANNADA TEXT TO SPEECH
+# =========================================================
+
+class SpeechRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=2000, pattern=r"\S")
+
+
+@app.post("/tts", response_class=Response)
+def synthesize_speech(req: SpeechRequest):
+    try:
+        audio = kannada_wav(req.text)
+    except (ImportError, OSError, RuntimeError, AttributeError) as exc:
+        raise HTTPException(503, "Kannada speech is unavailable") from exc
+
+    return Response(audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 # =========================================================
